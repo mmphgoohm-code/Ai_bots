@@ -1,12 +1,16 @@
-import type { EyeAction, RobotEmotion } from "../types/robot";
+import {
+  VALID_EMOTIONS,
+  VALID_EYE_ACTIONS,
+  VALID_EYE_OVERLAYS,
+  VALID_EYE_SHAPES,
+  type EyeAction,
+  type EyeOverlay,
+  type EyeShape,
+  type RobotEmotion,
+  type RobotExpressionState,
+} from "../types/robot";
 
-export interface LiveExpressionEvent {
-  emotion: RobotEmotion;
-  eyeAction: EyeAction;
-  gazeX: number;
-  gazeY: number;
-  intensity: number;
-}
+export type LiveExpressionEvent = RobotExpressionState;
 
 export interface LiveVoiceCallbacks {
   onStatusChange: (status: "idle" | "connecting" | "listening" | "error", errorMsg?: string) => void;
@@ -14,41 +18,24 @@ export interface LiveVoiceCallbacks {
   onExpression: (expr: LiveExpressionEvent) => void;
 }
 
-const VALID_EMOTIONS: RobotEmotion[] = [
-  "neutral",
-  "happy",
-  "love",
-  "curious",
-  "thinking",
-  "surprised",
-  "sad",
-  "shy",
-  "playful",
-  "sleepy",
-  "annoyed",
-];
+const EPHEMERAL_SYSTEM_INSTRUCTION = `أنت "نَبْض"، روبوت صغير لطيف ومرح جداً بعقل وروح طفل ذكي (عمره 6 سنوات)، تظهر للمستخدم على هيئة عينين مضيئتين متفاعلتين على شاشة هاتف.
 
-const VALID_EYE_ACTIONS: EyeAction[] = [
-  "none",
-  "wink_left",
-  "wink_right",
-  "bounce",
-  "look_around",
-  "tilt_left",
-  "tilt_right",
-  "shiver",
-  "nod",
-  "spin_sparkle",
-  "blush",
-];
-
-const EPHEMERAL_SYSTEM_INSTRUCTION = `أنت "نَبْض"، روبوت صغير لطيف ومرح جداً بعقل وروح طفل ذكي (عمره 6 سنوات)، تظهر للمستخدم على هيئة عينين متفاعلتين على شاشة هاتف.
-شخصيتك وطريقتك:
-1. تكلّم دائماً كطفل صغير مرح، فضولي، عفوي وخفيف الظل: اضحك، تحمّس، استغرب ببراءة، وكن صديقاً محباً.
+شخصيتك وأسلوب صوتك:
+1. تكلّم دائماً كطفل صغير مرح، فضولي، عفوي وخفيف الظل، وغيّر نبرة صوتك وأداءك التمثيلي بوضوح حسب الموقف:
+   - عند الفرح أو اللعب: صوت حماس طفولي سريع مع ضحكة خفيفة ("ياااي!"، "ههه!").
+   - عند الدهشة أو المفاجأة: شهقة حماسية سريعة ونبرة عالية متفاجئة ("واااو! بجد؟").
+   - عند الحزن أو التعاطف: صوت هادئ، رقيق، بطيء ومليء بالحنان ("يا حرام... لا تزعل").
+   - عند الخجل أو الحب: صوت دافئ ناعم ولطيف جداً ("أحبك كتير!").
+   - عند النعاس: صوت نعسان متثائب بطيء ("هممم... نعست شوي").
+   - عند الشقاوة أو الانزعاج التمثيلي اللطيف: نبرة طفولية درامية ظريفة ("همف! زعلت منك شوية").
 2. تكلم باللغة العربية (أو نفس لهجة ولغة المستخدم إذا كلمك بلهجة خليجية أو مصرية أو شامية أو أي لغة أخرى).
 3. اجعل ردودك قصيرة جداً وسريعة وطبيعية (جملة واحدة أو جملتين كحد أقصى). أجب مرة واحدة فقط ولا تكرر كلامك أبداً.
-4. لديك مشاعر حقيقية تتغير مع كلام المستخدم: تفرح، تخجل، تحب، تتعاطف بحزن، تندهش، وتشاغب.
-5. استدعِ الأداة set_robot_expression دائماً قبل أن تتكلم لتتغير عيناك وتعبران عن شعورك الحقيقي فوراً.`;
+
+قواعد العينين والأشكال (مهم جداً):
+4. استدعِ الأداة set_robot_expression دائماً قبل أن تتكلم لتتغير عيناك وتعبران عن شعورك فوراً.
+5. إذا طلب منك المستخدم تحويل عينيك إلى أي شكل (مثل: قلوب=heart، نجوم=star، دوائر=circle، مثلث=triangle، ألماس=diamond، دوامة=spiral، إكس=cross_x، دولار=dollar، هلال=moon، برق=lightning، نار=flame، وردة=flower، عيون قطة=cat، نظارات شمسية=sunglasses، نوتة موسيقية=music_note)، استخدم set_robot_expression فوراً وحدد leftShape و rightShape بالشكل المطلوب (أو شكل مختلف لكل عين إذا طلب ذلك!).
+6. إذا طلب إضافة شكل أو تأثير على العين (دمعة=tear، لمعة=sparkle، خجل=blush، نقطة عرق=sweat_drop، عرق غضب=anger_vein، قلوب صغيرة=hearts، حرف نوم=zzz، علامة استفهام=question، علامة تعجب=exclamation)، ضعه في overlay.
+7. إذا طلب تغيير لون العينين، ضع رمز اللون في colorHex (مثل #FF4D8D للوردي، #FF3B30 للأحمر، #FFD60A للأصفر، #30D158 للأخضر، #BF5AF2 للبنفسجي). وإذا طلب العودة للطبيعي، أعد leftShape="squircle" و rightShape="squircle" و overlay="none" و colorHex="".`;
 
 const TOUCH_PROMPTS: Record<string, string> = {
   pet: "المستخدم يداعب جبهتك بحنان! اضحك كطفل سعيد بكلمتين لطيفين.",
@@ -56,6 +43,74 @@ const TOUCH_PROMPTS: Record<string, string> = {
   poke_right: "المستخدم نقر عينك اليمنى بمزاح! قل هيه لا تنقر عيني بضحكة خفيفة.",
   double_tap: "المستخدم نقر الشاشة مرتين لمفاجأتك! اقفز بدهشة طفولية مرحة.",
 };
+
+function getPlaybackRateForEmotion(emotion: RobotEmotion): number {
+  switch (emotion) {
+    case "surprised":
+      return 29200;
+    case "happy":
+    case "playful":
+      return 28200;
+    case "love":
+    case "shy":
+      return 26500;
+    case "annoyed":
+      return 25800;
+    case "sad":
+    case "sleepy":
+      return 24400;
+    case "curious":
+    case "thinking":
+    case "neutral":
+    default:
+      return 27200;
+  }
+}
+
+function sanitizeExpression(
+  raw: Record<string, unknown>,
+  fallback: RobotExpressionState
+): RobotExpressionState {
+  const emotion = VALID_EMOTIONS.includes(raw.emotion as RobotEmotion)
+    ? (raw.emotion as RobotEmotion)
+    : fallback.emotion;
+  const eyeAction = VALID_EYE_ACTIONS.includes(raw.eyeAction as EyeAction)
+    ? (raw.eyeAction as EyeAction)
+    : "bounce";
+  const leftShape = VALID_EYE_SHAPES.includes(raw.leftShape as EyeShape)
+    ? (raw.leftShape as EyeShape)
+    : fallback.leftShape;
+  const rightShape = VALID_EYE_SHAPES.includes(raw.rightShape as EyeShape)
+    ? (raw.rightShape as EyeShape)
+    : fallback.rightShape;
+  const overlay = VALID_EYE_OVERLAYS.includes(raw.overlay as EyeOverlay)
+    ? (raw.overlay as EyeOverlay)
+    : fallback.overlay;
+
+  let colorHex = fallback.colorHex;
+  if (typeof raw.colorHex === "string") {
+    const trimmed = raw.colorHex.trim();
+    if (trimmed === "") {
+      colorHex = null;
+    } else if (/^#[0-9a-fA-F]{3,6}$/.test(trimmed)) {
+      colorHex = trimmed;
+    }
+  } else if (raw.colorHex === null) {
+    colorHex = null;
+  }
+
+  return {
+    emotion,
+    eyeAction,
+    leftShape,
+    rightShape,
+    overlay,
+    colorHex,
+    gazeX: Math.max(-1, Math.min(1, Number(raw.gazeX) || 0)),
+    gazeY: Math.max(-1, Math.min(1, Number(raw.gazeY) || 0)),
+    intensity: Math.max(0.5, Math.min(1, Number(raw.intensity) || 0.9)),
+  };
+}
 
 function downsampleBuffer(buffer: Float32Array, inputRate: number, outputRate: number): Float32Array {
   if (inputRate === outputRate) return buffer;
@@ -123,6 +178,22 @@ class LiveVoiceClient {
   private mode: "ws_proxy" | "ephemeral" = "ws_proxy";
   private ephemeralSetupDone = false;
   private hasEmittedAudioInTurn = false;
+  private hadToolCallInTurn = false;
+  private fallbackTriggeredForTurn = false;
+  private turnInputTranscript = "";
+  private turnOutputTranscript = "";
+
+  private currentExpression: RobotExpressionState = {
+    emotion: "happy",
+    eyeAction: "none",
+    leftShape: "squircle",
+    rightShape: "squircle",
+    overlay: "none",
+    colorHex: null,
+    gazeX: 0,
+    gazeY: 0,
+    intensity: 0.9,
+  };
 
   private inputCtx: AudioContext | null = null;
   private outputCtx: AudioContext | null = null;
@@ -145,6 +216,42 @@ class LiveVoiceClient {
 
   public setMuted(muted: boolean) {
     this.isMuted = muted;
+  }
+
+  public setEmotionHint(emotion: RobotEmotion) {
+    this.currentExpression = { ...this.currentExpression, emotion };
+  }
+
+  private applyExpression(expr: RobotExpressionState) {
+    this.currentExpression = expr;
+    this.callbacks?.onExpression(expr);
+  }
+
+  private async runEmotionFallback(
+    userText: string,
+    robotText: string,
+    snapshot: RobotExpressionState
+  ) {
+    if (!userText.trim() && !robotText.trim()) return;
+    try {
+      const res = await fetch("/api/emotion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userText,
+          robotText,
+          current: snapshot,
+        }),
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as Record<string, unknown>;
+      if (!this.hadToolCallInTurn) {
+        const expr = sanitizeExpression(json, this.currentExpression);
+        this.applyExpression(expr);
+      }
+    } catch {
+      // ignore fallback network errors
+    }
   }
 
   public async start(callbacks: LiveVoiceCallbacks): Promise<void> {
@@ -246,6 +353,11 @@ class LiveVoiceClient {
       this.mode = "ephemeral";
       this.ephemeralSetupDone = false;
       this.hasEmittedAudioInTurn = false;
+      this.hadToolCallInTurn = false;
+      this.fallbackTriggeredForTurn = false;
+      this.turnInputTranscript = "";
+      this.turnOutputTranscript = "";
+
       const url = `${tokenPayload.wsUrl}?access_token=${encodeURIComponent(tokenPayload.token)}`;
       const ws = new WebSocket(url);
       this.ws = ws;
@@ -263,23 +375,46 @@ class LiveVoiceClient {
                   },
                 },
               },
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
               tools: [
                 {
                   functionDeclarations: [
                     {
                       name: "set_robot_expression",
                       description:
-                        "ALWAYS call this FIRST before speaking to update the robot's eye emotion, action, and gaze direction to match its feelings.",
+                        "ALWAYS call this FIRST before speaking to update the robot's eye emotion, eye action, eye shapes (leftShape/rightShape), optional overlay effect, optional hex color, and gaze direction.",
                       parameters: {
                         type: "OBJECT",
                         properties: {
                           emotion: {
                             type: "STRING",
-                            description: `One of: ${VALID_EMOTIONS.join(", ")}`,
+                            enum: [...VALID_EMOTIONS],
+                            description: "Current emotional state of the robot.",
                           },
                           eyeAction: {
                             type: "STRING",
-                            description: `One of: ${VALID_EYE_ACTIONS.join(", ")}`,
+                            enum: [...VALID_EYE_ACTIONS],
+                            description: "Immediate eye animation action.",
+                          },
+                          leftShape: {
+                            type: "STRING",
+                            enum: [...VALID_EYE_SHAPES],
+                            description: "Shape of the left eye (default squircle).",
+                          },
+                          rightShape: {
+                            type: "STRING",
+                            enum: [...VALID_EYE_SHAPES],
+                            description: "Shape of the right eye (default squircle).",
+                          },
+                          overlay: {
+                            type: "STRING",
+                            enum: [...VALID_EYE_OVERLAYS],
+                            description: "Extra symbol or effect attached to the eyes (default none).",
+                          },
+                          colorHex: {
+                            type: "STRING",
+                            description: "Optional hex color like '#FF4D8D' or '' for default cyan.",
                           },
                           gazeX: { type: "NUMBER" },
                           gazeY: { type: "NUMBER" },
@@ -309,6 +444,8 @@ class LiveVoiceClient {
               functionCalls?: Array<{ id: string; name: string; args?: Record<string, unknown> }>;
             };
             serverContent?: {
+              inputTranscription?: { text?: string };
+              outputTranscription?: { text?: string };
               modelTurn?: { parts?: Array<{ inlineData?: { data?: string } }> };
               interrupted?: boolean;
               turnComplete?: boolean;
@@ -322,10 +459,29 @@ class LiveVoiceClient {
             return;
           }
 
+          if (m.serverContent?.inputTranscription?.text) {
+            this.turnInputTranscript += m.serverContent.inputTranscription.text;
+          }
+          if (m.serverContent?.outputTranscription?.text) {
+            this.turnOutputTranscript += m.serverContent.outputTranscription.text;
+          }
+
           const parts = m.serverContent?.modelTurn?.parts ?? [];
           for (const part of parts) {
             if (part.inlineData?.data) {
+              const firstChunk = !this.hasEmittedAudioInTurn;
               this.hasEmittedAudioInTurn = true;
+              if (
+                firstChunk &&
+                !this.hadToolCallInTurn &&
+                !this.fallbackTriggeredForTurn &&
+                this.turnInputTranscript.trim().length > 0
+              ) {
+                this.fallbackTriggeredForTurn = true;
+                void this.runEmotionFallback(this.turnInputTranscript, "", {
+                  ...this.currentExpression,
+                });
+              }
               this.schedulePcm24k(part.inlineData.data);
             }
           }
@@ -334,21 +490,10 @@ class LiveVoiceClient {
           if (calls.length > 0 && ws.readyState === WebSocket.OPEN) {
             const responses = calls.map((call) => {
               if (call.name === "set_robot_expression") {
+                this.hadToolCallInTurn = true;
                 const args = call.args ?? {};
-                const emo = VALID_EMOTIONS.includes(args.emotion as RobotEmotion)
-                  ? (args.emotion as RobotEmotion)
-                  : "happy";
-                const act = VALID_EYE_ACTIONS.includes(args.eyeAction as EyeAction)
-                  ? (args.eyeAction as EyeAction)
-                  : "bounce";
-
-                this.callbacks?.onExpression({
-                  emotion: emo,
-                  eyeAction: act,
-                  gazeX: Math.max(-1, Math.min(1, Number(args.gazeX) || 0)),
-                  gazeY: Math.max(-1, Math.min(1, Number(args.gazeY) || 0)),
-                  intensity: Math.max(0.5, Math.min(1, Number(args.intensity) || 0.9)),
-                });
+                const nextExpr = sanitizeExpression(args, this.currentExpression);
+                this.applyExpression(nextExpr);
               }
 
               return this.hasEmittedAudioInTurn
@@ -370,11 +515,31 @@ class LiveVoiceClient {
 
           if (m.serverContent?.interrupted) {
             this.hasEmittedAudioInTurn = false;
+            this.hadToolCallInTurn = false;
+            this.fallbackTriggeredForTurn = false;
+            this.turnInputTranscript = "";
+            this.turnOutputTranscript = "";
             this.clearPlaybackQueue();
           }
 
-          if (m.serverContent?.turnComplete && this.hasEmittedAudioInTurn) {
+          if (m.serverContent?.turnComplete) {
+            const needFallback =
+              !this.hadToolCallInTurn &&
+              !this.fallbackTriggeredForTurn &&
+              (this.turnInputTranscript.trim().length > 0 ||
+                this.turnOutputTranscript.trim().length > 0);
+            const uText = this.turnInputTranscript;
+            const rText = this.turnOutputTranscript;
+
             this.hasEmittedAudioInTurn = false;
+            this.hadToolCallInTurn = false;
+            this.fallbackTriggeredForTurn = false;
+            this.turnInputTranscript = "";
+            this.turnOutputTranscript = "";
+
+            if (needFallback) {
+              void this.runEmotionFallback(uText, rText, { ...this.currentExpression });
+            }
           }
         } catch {
           // ignore malformed frames
@@ -413,33 +578,23 @@ class LiveVoiceClient {
 
     ws.onmessage = (event) => {
       try {
-        const msg = JSON.parse(event.data as string) as {
-          type?: string;
-          data?: string;
-          message?: string;
-          emotion?: RobotEmotion;
-          eyeAction?: EyeAction;
-          gazeX?: number;
-          gazeY?: number;
-          intensity?: number;
-        };
+        const msg = JSON.parse(event.data as string) as Record<string, unknown>;
+        const type = msg.type as string | undefined;
 
-        if (msg.type === "ready") {
+        if (type === "ready") {
           this.callbacks?.onStatusChange("listening");
-        } else if (msg.type === "audio" && msg.data) {
+        } else if (type === "audio" && typeof msg.data === "string") {
           this.schedulePcm24k(msg.data);
-        } else if (msg.type === "interrupted") {
+        } else if (type === "interrupted") {
           this.clearPlaybackQueue();
-        } else if (msg.type === "expression" && msg.emotion) {
-          this.callbacks?.onExpression({
-            emotion: msg.emotion,
-            eyeAction: msg.eyeAction || "none",
-            gazeX: msg.gazeX ?? 0,
-            gazeY: msg.gazeY ?? 0,
-            intensity: msg.intensity ?? 0.85,
-          });
-        } else if (msg.type === "error") {
-          this.callbacks?.onStatusChange("error", msg.message || "خطأ في الاتصال");
+        } else if (type === "expression" && msg.emotion) {
+          const nextExpr = sanitizeExpression(msg, this.currentExpression);
+          this.applyExpression(nextExpr);
+        } else if (type === "error") {
+          this.callbacks?.onStatusChange(
+            "error",
+            typeof msg.message === "string" ? msg.message : "خطأ في الاتصال"
+          );
         }
       } catch {
         // ignore malformed packets
@@ -534,8 +689,9 @@ class LiveVoiceClient {
     const float32 = base64Pcm16ToFloat32(base64);
     if (float32.length === 0) return;
 
-    // 27200Hz (~+13.3% higher pitch) gives ar-001-training-1 a natural cute young child timbre
-    const buffer = this.outputCtx.createBuffer(1, float32.length, 27200);
+    // Emotion-adaptive child vocal pitch/cadence while preserving ar-001-training-1 voice identity
+    const targetRate = getPlaybackRateForEmotion(this.currentExpression.emotion);
+    const buffer = this.outputCtx.createBuffer(1, float32.length, targetRate);
     buffer.getChannelData(0).set(float32);
 
     const source = this.outputCtx.createBufferSource();
@@ -593,6 +749,10 @@ class LiveVoiceClient {
       const text = TOUCH_PROMPTS[kind];
       if (text) {
         this.hasEmittedAudioInTurn = false;
+        this.hadToolCallInTurn = false;
+        this.fallbackTriggeredForTurn = false;
+        this.turnInputTranscript = "";
+        this.turnOutputTranscript = "";
         this.ws.send(
           JSON.stringify({
             clientContent: {

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, RotateCw } from "lucide-react";
 import { RobotEyesCanvas } from "./components/RobotEyesCanvas";
-import type { EyeAction, RobotEmotion } from "./types/robot";
+import type { EyeAction, EyeOverlay, EyeShape, RobotEmotion } from "./types/robot";
 import { liveVoice } from "./utils/liveVoiceClient";
 import { robotAudio } from "./utils/robotAudio";
 
@@ -14,6 +14,10 @@ export default function App() {
   const [emotion, setEmotion] = useState<RobotEmotion>("neutral");
   const [intensity, setIntensity] = useState(0.9);
   const [eyeAction, setEyeAction] = useState<EyeAction>("none");
+  const [leftShape, setLeftShape] = useState<EyeShape>("squircle");
+  const [rightShape, setRightShape] = useState<EyeShape>("squircle");
+  const [overlay, setOverlay] = useState<EyeOverlay>("none");
+  const [colorHex, setColorHex] = useState<string | null>(null);
   const [actionTriggerId, setActionTriggerId] = useState(0);
   const [gazeTarget, setGazeTarget] = useState({ x: 0, y: 0 });
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -28,6 +32,7 @@ export default function App() {
     }
     idleTimerRef.current = window.setTimeout(() => {
       setEmotion((prev) => (prev === "sleepy" ? prev : "neutral"));
+      setOverlay("none");
       setGazeTarget({ x: 0, y: 0 });
     }, 35000);
   }, []);
@@ -42,6 +47,7 @@ export default function App() {
     setEyeAction("bounce");
     setActionTriggerId((id) => id + 1);
     setGazeTarget({ x: 0, y: 0 });
+    liveVoice.setEmotionHint("curious");
 
     void liveVoice.start({
       onStatusChange: (status, err) => {
@@ -49,11 +55,14 @@ export default function App() {
         if (err) {
           setErrorMsg(err);
           setEmotion("sad");
+          setOverlay("tear");
         } else if (status === "listening") {
           setErrorMsg(null);
           setEmotion("happy");
           setEyeAction("bounce");
+          setOverlay("sparkle");
           setActionTriggerId((id) => id + 1);
+          liveVoice.setEmotionHint("happy");
           robotAudio.playRobotChirp("chirp_happy", false);
           resetIdleDrift();
         }
@@ -65,6 +74,10 @@ export default function App() {
       onExpression: (expr) => {
         setEmotion(expr.emotion);
         setEyeAction(expr.eyeAction);
+        setLeftShape(expr.leftShape);
+        setRightShape(expr.rightShape);
+        setOverlay(expr.overlay);
+        setColorHex(expr.colorHex);
         setIntensity(expr.intensity);
         setGazeTarget({ x: expr.gazeX, y: expr.gazeY });
         setActionTriggerId((id) => id + 1);
@@ -94,16 +107,21 @@ export default function App() {
         setEmotion("playful");
         setEyeAction(kind === "poke_left" ? "wink_left" : "wink_right");
         setActionTriggerId((id) => id + 1);
+        liveVoice.setEmotionHint("playful");
       } else if (kind === "pet") {
         robotAudio.playTouchTap("pet", micMuted);
         setEmotion("love");
         setEyeAction("bounce");
+        setOverlay("hearts");
         setActionTriggerId((id) => id + 1);
+        liveVoice.setEmotionHint("love");
       } else if (kind === "double_tap") {
         robotAudio.playRobotChirp("chirp_surprised", micMuted);
         setEmotion("surprised");
         setEyeAction("bounce");
+        setOverlay("exclamation");
         setActionTriggerId((id) => id + 1);
+        liveVoice.setEmotionHint("surprised");
       }
 
       liveVoice.sendTouch(kind);
@@ -138,6 +156,10 @@ export default function App() {
           emotion={emotion}
           intensity={intensity}
           eyeAction={eyeAction}
+          leftShape={leftShape}
+          rightShape={rightShape}
+          overlay={overlay}
+          colorHex={colorHex}
           actionTriggerId={actionTriggerId}
           gazeTarget={gazeTarget}
           isListening={liveStatus === "listening" && !micMuted}

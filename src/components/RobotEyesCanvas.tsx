@@ -1,17 +1,21 @@
 import React, { useEffect, useRef } from "react";
-import type { EyeAction, RobotEmotion } from "../types/robot";
+import type { EyeAction, EyeOverlay, EyeShape, RobotEmotion } from "../types/robot";
 import { liveVoice } from "../utils/liveVoiceClient";
 
 interface RobotEyesCanvasProps {
   emotion: RobotEmotion;
   intensity: number;
   eyeAction: EyeAction;
+  leftShape: EyeShape;
+  rightShape: EyeShape;
+  overlay: EyeOverlay;
+  colorHex: string | null;
   actionTriggerId: number;
   gazeTarget: { x: number; y: number };
   isListening: boolean;
   isThinking: boolean;
   isSpeaking: boolean;
-  flipDirection?: 1 | -1; // -1 = top of eyes points right (default phone landscape-clockwise), 1 = points left
+  flipDirection?: 1 | -1;
   onTouchInteract?: (kind: "poke_left" | "poke_right" | "pet" | "double_tap") => void;
 }
 
@@ -24,6 +28,23 @@ function stepSpring(s: SpringVal, target: number, stiffness: number, damping: nu
   const force = (target - s.val) * stiffness;
   s.vel = (s.vel + force * dt) * Math.exp(-damping * dt);
   s.val += s.vel * dt;
+}
+
+function parseHexToRgb(hex: string | null): [number, number, number] | null {
+  if (!hex) return null;
+  const clean = hex.replace("#", "").trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return [r, g, b];
+  } else if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return [r, g, b];
+  }
+  return null;
 }
 
 function drawRoundedRectPath(
@@ -73,25 +94,284 @@ function drawHeart(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: 
   ctx.closePath();
 }
 
+function drawStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  points = 5
+) {
+  ctx.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (i * Math.PI) / points - Math.PI / 2;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function drawFourSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) {
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const angle = (i * Math.PI) / 2;
+    const x1 = cx + Math.cos(angle) * size;
+    const y1 = cy + Math.sin(angle) * size;
+    const midAngle = angle + Math.PI / 4;
+    const x2 = cx + Math.cos(midAngle) * (size * 0.28);
+    const y2 = cy + Math.sin(midAngle) * (size * 0.28);
+    if (i === 0) ctx.moveTo(x1, y1);
+    else ctx.lineTo(x1, y1);
+    ctx.lineTo(x2, y2);
+  }
+  ctx.closePath();
+}
+
+function drawSpecialShape(
+  ctx: CanvasRenderingContext2D,
+  shape: EyeShape,
+  w: number,
+  h: number,
+  mainColor: string,
+  brightCore: string,
+  edgeRim: string,
+  elapsed: number,
+  side: number
+) {
+  const size = Math.min(w, h);
+  ctx.fillStyle = mainColor;
+  ctx.strokeStyle = mainColor;
+
+  switch (shape) {
+    case "heart": {
+      const hs = size * 1.02;
+      drawHeart(ctx, 0, -hs * 0.52, hs);
+      ctx.fill();
+      return;
+    }
+    case "star": {
+      ctx.save();
+      ctx.rotate(Math.sin(elapsed * 2.2) * 0.08);
+      drawStar(ctx, 0, 0, size * 0.56, size * 0.25, 5);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    case "circle": {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w * 0.5, h * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    case "triangle": {
+      ctx.beginPath();
+      ctx.moveTo(0, -h * 0.5);
+      ctx.lineTo(w * 0.52, h * 0.45);
+      ctx.lineTo(-w * 0.52, h * 0.45);
+      ctx.closePath();
+      ctx.lineJoin = "round";
+      ctx.lineWidth = size * 0.1;
+      ctx.stroke();
+      ctx.fill();
+      return;
+    }
+    case "diamond": {
+      ctx.beginPath();
+      ctx.moveTo(0, -h * 0.54);
+      ctx.lineTo(w * 0.48, 0);
+      ctx.lineTo(0, h * 0.54);
+      ctx.lineTo(-w * 0.48, 0);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+    case "spiral": {
+      ctx.save();
+      ctx.rotate(elapsed * 5.2 * side);
+      ctx.lineWidth = Math.max(7, size * 0.095);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      const maxR = size * 0.48;
+      const turns = 2.6;
+      const steps = 64;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const angle = t * Math.PI * 2 * turns;
+        const r = t * maxR;
+        const px = Math.cos(angle) * r;
+        const py = Math.sin(angle) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    case "cross_x": {
+      ctx.lineWidth = Math.max(12, size * 0.16);
+      ctx.lineCap = "round";
+      const d = size * 0.36;
+      ctx.beginPath();
+      ctx.moveTo(-d, -d);
+      ctx.lineTo(d, d);
+      ctx.moveTo(d, -d);
+      ctx.lineTo(-d, d);
+      ctx.stroke();
+      return;
+    }
+    case "dollar": {
+      ctx.font = `800 ${Math.round(size * 0.95)}px Cairo, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("$", 0, size * 0.04);
+      return;
+    }
+    case "moon": {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.beginPath();
+      ctx.arc(size * 0.22, -size * 0.1, size * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    case "lightning": {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.12, -h * 0.54);
+      ctx.lineTo(-w * 0.32, h * 0.04);
+      ctx.lineTo(w * 0.02, h * 0.04);
+      ctx.lineTo(-w * 0.16, h * 0.54);
+      ctx.lineTo(w * 0.34, -h * 0.06);
+      ctx.lineTo(w * 0.02, -h * 0.06);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+    case "flame": {
+      const flicker = 1 + Math.sin(elapsed * 14 + side) * 0.06;
+      ctx.save();
+      ctx.scale(1, flicker);
+      ctx.beginPath();
+      ctx.moveTo(0, -h * 0.56);
+      ctx.bezierCurveTo(w * 0.45, -h * 0.15, w * 0.52, h * 0.42, 0, h * 0.5);
+      ctx.bezierCurveTo(-w * 0.52, h * 0.42, -w * 0.45, -h * 0.15, 0, -h * 0.56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = brightCore;
+      ctx.beginPath();
+      ctx.moveTo(0, -h * 0.12);
+      ctx.bezierCurveTo(w * 0.22, h * 0.1, w * 0.24, h * 0.38, 0, h * 0.44);
+      ctx.bezierCurveTo(-w * 0.24, h * 0.38, -w * 0.22, h * 0.1, 0, -h * 0.12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    case "flower": {
+      ctx.save();
+      ctx.rotate(elapsed * 0.9 * side);
+      const petals = 6;
+      const pr = size * 0.21;
+      const dist = size * 0.28;
+      for (let i = 0; i < petals; i++) {
+        const a = (i * Math.PI * 2) / petals;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * dist, Math.sin(a) * dist, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = brightCore;
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    case "cat": {
+      const cornerR = Math.min(w, h) * 0.34;
+      drawRoundedRectPath(ctx, -w / 2, -h / 2, w, h, cornerR);
+      const grad = ctx.createRadialGradient(0, 0, w * 0.12, 0, 0, Math.max(w, h) * 0.65);
+      grad.addColorStop(0, brightCore);
+      grad.addColorStop(0.68, mainColor);
+      grad.addColorStop(1, edgeRim);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      // Vertical feline slit pupil
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w * 0.13, h * 0.36, 0, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    case "sunglasses": {
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.56, -h * 0.36);
+      ctx.lineTo(w * 0.56, -h * 0.36);
+      ctx.lineTo(w * 0.44, h * 0.36);
+      ctx.quadraticCurveTo(0, h * 0.48, -w * 0.44, h * 0.36);
+      ctx.closePath();
+      ctx.fill();
+      // Cool diagonal reflection stripe
+      ctx.fillStyle = "rgba(255,255,255,0.65)";
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.25, -h * 0.3);
+      ctx.lineTo(-w * 0.08, -h * 0.3);
+      ctx.lineTo(-w * 0.28, h * 0.28);
+      ctx.lineTo(-w * 0.42, h * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+    case "music_note": {
+      ctx.lineWidth = Math.max(10, size * 0.13);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.ellipse(-w * 0.16, h * 0.24, w * 0.22, h * 0.16, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(w * 0.02, h * 0.2);
+      ctx.lineTo(w * 0.02, -h * 0.42);
+      ctx.quadraticCurveTo(w * 0.38, -h * 0.34, w * 0.32, -h * 0.08);
+      ctx.stroke();
+      return;
+    }
+    default:
+      break;
+  }
+}
+
 // Cozmo / Vector / Emo pure OLED color palette
 const EYE_PALETTE: Record<RobotEmotion, [number, number, number]> = {
-  neutral: [14, 232, 255],   // Iconic Vector/Cozmo Cyan (#0EE8FF)
-  happy: [18, 240, 255],     // Bright joyful cyan
-  love: [255, 92, 148],      // Warm affectionate rose-pink
-  curious: [24, 238, 255],   // Crisp bright cyan
-  thinking: [120, 210, 255], // Soft cool ice-cyan
-  surprised: [80, 245, 255], // High-energy electric cyan
-  sad: [64, 168, 255],       // Muted gentle blue-cyan
-  shy: [255, 130, 185],      // Soft bashful pink
-  playful: [20, 245, 215],   // Playful mint-cyan
-  sleepy: [55, 175, 225],    // Dimmed calm cyan
-  annoyed: [255, 95, 95],    // Cute grumpy coral-red
+  neutral: [14, 232, 255],
+  happy: [18, 240, 255],
+  love: [255, 92, 148],
+  curious: [24, 238, 255],
+  thinking: [120, 210, 255],
+  surprised: [80, 245, 255],
+  sad: [64, 168, 255],
+  shy: [255, 130, 185],
+  playful: [20, 245, 215],
+  sleepy: [55, 175, 225],
+  annoyed: [255, 95, 95],
 };
 
 export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
   emotion,
   intensity,
   eyeAction,
+  leftShape,
+  rightShape,
+  overlay,
+  colorHex,
   actionTriggerId,
   gazeTarget,
   isListening,
@@ -105,6 +385,10 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
     emotion,
     intensity,
     eyeAction,
+    leftShape,
+    rightShape,
+    overlay,
+    colorHex,
     actionTriggerId,
     gazeTarget,
     isListening,
@@ -120,6 +404,10 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
       emotion,
       intensity,
       eyeAction,
+      leftShape,
+      rightShape,
+      overlay,
+      colorHex,
       actionTriggerId,
       gazeTarget,
       isListening,
@@ -131,6 +419,10 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
     emotion,
     intensity,
     eyeAction,
+    leftShape,
+    rightShape,
+    overlay,
+    colorHex,
     actionTriggerId,
     gazeTarget,
     isListening,
@@ -252,15 +544,16 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
         actionStartedAt = elapsed;
         currentAction = p.eyeAction;
         if (currentAction === "bounce" || currentAction === "spin_sparkle") {
-          springs.scaleY.vel += 4.5;
-          springs.scaleX.vel -= 2.4;
+          springs.scaleY.vel += 4.6;
+          springs.scaleX.vel -= 2.5;
         } else if (currentAction === "nod") {
-          springs.gazeY.vel += 6.0;
+          springs.gazeY.vel += 6.2;
         }
       }
 
       const activeEmotion: RobotEmotion = p.isThinking ? "thinking" : p.emotion;
-      const targetRgb = EYE_PALETTE[activeEmotion] || EYE_PALETTE.neutral;
+      const customRgb = parseHexToRgb(p.colorHex);
+      const targetRgb = customRgb || EYE_PALETTE[activeEmotion] || EYE_PALETTE.neutral;
 
       // Natural curious eye saccades
       if (elapsed >= nextSaccadeAt) {
@@ -332,16 +625,18 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
         tGazeY = idleTargetY;
       }
 
+      const hasCustomShape = p.leftShape !== "squircle" || p.rightShape !== "squircle";
+
       switch (activeEmotion) {
         case "neutral":
           break;
         case "happy":
-          tHappyCurve = 1;
+          if (!hasCustomShape) tHappyCurve = 1;
           tScaleX = 1.08;
           tScaleY = 0.94;
           break;
         case "love":
-          tHeartMix = 1;
+          if (!hasCustomShape) tHeartMix = 1;
           tScaleX = 1.06;
           tScaleY = 1.04;
           break;
@@ -358,7 +653,7 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
           tTilt = 0.06;
           break;
         case "surprised":
-          tScaleX = 1.12;
+          tScaleX = 1.14;
           tScaleY = 1.24;
           break;
         case "sad":
@@ -370,7 +665,7 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
           tScaleY = 0.86;
           break;
         case "shy":
-          tHappyCurve = 0.35;
+          if (!hasCustomShape) tHappyCurve = 0.35;
           tTopLidL = 0.28;
           tTopLidR = 0.28;
           tGazeX = tGazeX === 0 ? -0.45 : tGazeX;
@@ -379,7 +674,7 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
           tScaleY = 0.88;
           break;
         case "playful":
-          tWinkL = 1;
+          if (!hasCustomShape) tWinkL = 1;
           tRightScale = 1.1;
           tTilt = 0.09;
           break;
@@ -443,7 +738,7 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
         tScaleY += springs.micLevel.val * 0.09;
       }
       if (p.isSpeaking) {
-        tScaleY += springs.voiceLevel.val * 0.11;
+        tScaleY += springs.voiceLevel.val * 0.12;
         tScaleX -= springs.voiceLevel.val * 0.03;
       }
 
@@ -501,7 +796,6 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
         ctx.rotate((Math.PI / 2) * p.flipDirection);
       }
 
-      // Scale Cozmo/Vector eyes boldly to fill the long vertical span of the phone
       const unit = Math.min(faceWidth * 0.24, faceHeight * 0.44, 168);
       const eyeW = unit * 1.05;
       const eyeH = unit * 1.0;
@@ -515,9 +809,20 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
       );
       ctx.rotate(springs.tilt.val);
 
+      // Sunglasses bridge if sunglasses shape is active
+      if (p.leftShape === "sunglasses" && p.rightShape === "sunglasses") {
+        ctx.strokeStyle = mainColor;
+        ctx.lineWidth = Math.max(8, unit * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(-eyeGap * 0.65, -eyeH * 0.22);
+        ctx.lineTo(eyeGap * 0.65, -eyeH * 0.22);
+        ctx.stroke();
+      }
+
       const eyes = [
         {
           side: -1,
+          shape: p.leftShape,
           scale: springs.leftScale.val,
           topLid: springs.topLidL.val,
           botLid: springs.botLidL.val,
@@ -526,6 +831,7 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
         },
         {
           side: 1,
+          shape: p.rightShape,
           scale: springs.rightScale.val,
           topLid: springs.topLidR.val,
           botLid: springs.botLidR.val,
@@ -538,7 +844,6 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
         const ex = eye.side * (eyeW * 0.5 + eyeGap * 0.5) + springs.gazeX.val * maxGazeX * 0.55;
         const ey = springs.gazeY.val * maxGazeY * 0.55;
         const w = eyeW * springs.scaleX.val * eye.scale;
-        // Blink squeezes eye height down cleanly like Vector/Cozmo!
         const blinkSquash = Math.max(0.06, 1 - eye.topLid * 0.94);
         const h = eyeH * springs.scaleY.val * eye.scale * (eye.wink > 0.4 ? 1 : blinkSquash);
 
@@ -549,7 +854,6 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
         ctx.shadowBlur = 28 + activeSignal * 22;
 
         if (eye.wink > 0.45) {
-          // Crisp cheeky Cozmo chevron wink (> or <)
           ctx.strokeStyle = mainColor;
           ctx.lineWidth = Math.max(12, unit * 0.14);
           ctx.lineCap = "round";
@@ -560,13 +864,14 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
           ctx.lineTo(w * 0.22 * dir, 0);
           ctx.lineTo(-w * 0.28 * dir, eyeH * 0.24);
           ctx.stroke();
+        } else if (eye.shape !== "squircle") {
+          drawSpecialShape(ctx, eye.shape, w, h, mainColor, brightCore, edgeRim, elapsed, eye.side);
         } else if (springs.heartMix.val > 0.55) {
           const heartSize = Math.min(w, eyeH) * 0.98;
           ctx.fillStyle = mainColor;
           drawHeart(ctx, 0, -heartSize * 0.52, heartSize);
           ctx.fill();
         } else {
-          // Pure Cozmo / Vector glowing cyan squircle eye
           const cornerR = Math.min(w, h) * 0.3;
           drawRoundedRectPath(ctx, -w / 2, -h / 2, w, h, cornerR);
 
@@ -577,13 +882,11 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
           ctx.fillStyle = grad;
           ctx.fill();
 
-          // Clip inner eye for clean geometric emotion contours
           ctx.save();
           drawRoundedRectPath(ctx, -w / 2 - 2, -h / 2 - 2, w + 4, h + 4, cornerR);
           ctx.clip();
           ctx.shadowBlur = 0;
 
-          // Happy upward crescent arc (Cozmo joyful smile eye)
           if (springs.happyCurve.val > 0.05) {
             const lift = h * 0.58 * springs.happyCurve.val;
             ctx.fillStyle = "#000000";
@@ -596,7 +899,6 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
             ctx.fill();
           }
 
-          // Slanted expressive brow bevel (sad / annoyed)
           if (Math.abs(eye.brow) > 0.04) {
             const slant = eye.brow * h * 0.28 * eye.side;
             const cutY = -h * 0.18;
@@ -610,7 +912,6 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
             ctx.fill();
           }
 
-          // Bottom lid mask for squint
           if (eye.botLid > 0.02 && springs.happyCurve.val < 0.2) {
             const lidY = h / 2 - eye.botLid * h * 0.65;
             ctx.fillStyle = "#000000";
@@ -618,6 +919,104 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
           }
 
           ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // --- EXPRESSIVE OVERLAYS (addable shapes onto eyes) ---
+      const activeOverlay: EyeOverlay =
+        p.overlay !== "none"
+          ? p.overlay
+          : activeEmotion === "shy" || activeEmotion === "love"
+            ? "blush"
+            : "none";
+
+      if (activeOverlay !== "none") {
+        ctx.save();
+        const rightEyeX = eyeW * 0.5 + eyeGap * 0.5 + springs.gazeX.val * maxGazeX * 0.55;
+        const leftEyeX = -(eyeW * 0.5 + eyeGap * 0.5) + springs.gazeX.val * maxGazeX * 0.55;
+        const eyeBaseY = springs.gazeY.val * maxGazeY * 0.55;
+
+        if (activeOverlay === "blush") {
+          ctx.fillStyle = "rgba(255, 96, 150, 0.55)";
+          for (const bx of [leftEyeX, rightEyeX]) {
+            ctx.beginPath();
+            ctx.ellipse(bx, eyeBaseY + eyeH * 0.68, unit * 0.32, unit * 0.1, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (activeOverlay === "tear") {
+          const dropOffset = (elapsed * 36) % (unit * 0.55);
+          ctx.fillStyle = "rgba(120, 220, 255, 0.92)";
+          ctx.shadowColor = "rgba(120, 220, 255, 0.8)";
+          ctx.shadowBlur = 14;
+          const tx = leftEyeX - eyeW * 0.34;
+          const ty = eyeBaseY + eyeH * 0.42 + dropOffset;
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - unit * 0.14);
+          ctx.quadraticCurveTo(tx + unit * 0.12, ty + unit * 0.06, tx, ty + unit * 0.14);
+          ctx.quadraticCurveTo(tx - unit * 0.12, ty + unit * 0.06, tx, ty - unit * 0.14);
+          ctx.closePath();
+          ctx.fill();
+        } else if (activeOverlay === "sparkle") {
+          ctx.fillStyle = "#FFFFFF";
+          ctx.shadowColor = mainColor;
+          ctx.shadowBlur = 16;
+          const s1 = unit * (0.16 + Math.sin(elapsed * 6) * 0.04);
+          const s2 = unit * (0.12 + Math.cos(elapsed * 6) * 0.03);
+          drawFourSparkle(ctx, leftEyeX - eyeW * 0.48, eyeBaseY - eyeH * 0.48, s1);
+          ctx.fill();
+          drawFourSparkle(ctx, rightEyeX + eyeW * 0.5, eyeBaseY - eyeH * 0.42, s2);
+          ctx.fill();
+        } else if (activeOverlay === "sweat_drop") {
+          ctx.fillStyle = "rgba(140, 235, 255, 0.95)";
+          const sx = rightEyeX + eyeW * 0.55;
+          const sy = eyeBaseY - eyeH * 0.38 + Math.sin(elapsed * 4) * 5;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - unit * 0.18);
+          ctx.quadraticCurveTo(sx + unit * 0.15, sy + unit * 0.08, sx, sy + unit * 0.18);
+          ctx.quadraticCurveTo(sx - unit * 0.15, sy + unit * 0.08, sx, sy - unit * 0.18);
+          ctx.closePath();
+          ctx.fill();
+        } else if (activeOverlay === "anger_vein") {
+          ctx.strokeStyle = "#FF5A6E";
+          ctx.lineWidth = Math.max(4, unit * 0.045);
+          ctx.lineCap = "round";
+          const ax = rightEyeX + eyeW * 0.46;
+          const ay = eyeBaseY - eyeH * 0.5;
+          const sz = unit * 0.16;
+          for (let q = 0; q < 4; q++) {
+            const ang = (q * Math.PI) / 2 + Math.PI / 4;
+            ctx.beginPath();
+            ctx.arc(
+              ax + Math.cos(ang) * sz,
+              ay + Math.sin(ang) * sz,
+              sz * 0.62,
+              ang + Math.PI * 0.72,
+              ang + Math.PI * 1.28
+            );
+            ctx.stroke();
+          }
+        } else if (activeOverlay === "hearts") {
+          ctx.fillStyle = "#FF6B9E";
+          const drift = (elapsed * 30) % (unit * 0.5);
+          drawHeart(ctx, rightEyeX + eyeW * 0.48, eyeBaseY - eyeH * 0.55 - drift, unit * 0.22);
+          ctx.fill();
+          drawHeart(ctx, leftEyeX - eyeW * 0.44, eyeBaseY - eyeH * 0.35 - drift * 0.7, unit * 0.16);
+          ctx.fill();
+        } else if (activeOverlay === "zzz") {
+          ctx.fillStyle = mainColor;
+          ctx.font = `700 ${Math.round(unit * 0.28)}px Cairo, sans-serif`;
+          const drift = (elapsed * 22) % (unit * 0.45);
+          ctx.fillText("Z", rightEyeX + eyeW * 0.5, eyeBaseY - eyeH * 0.45 - drift);
+        } else if (activeOverlay === "question") {
+          ctx.fillStyle = mainColor;
+          ctx.font = `800 ${Math.round(unit * 0.44)}px Cairo, sans-serif`;
+          ctx.fillText("؟", rightEyeX + eyeW * 0.55, eyeBaseY - eyeH * 0.45 + Math.sin(elapsed * 4) * 4);
+        } else if (activeOverlay === "exclamation") {
+          ctx.fillStyle = "#FACC15";
+          ctx.font = `800 ${Math.round(unit * 0.46)}px Cairo, sans-serif`;
+          ctx.fillText("!", rightEyeX + eyeW * 0.54, eyeBaseY - eyeH * 0.45 + Math.sin(elapsed * 12) * 3);
         }
 
         ctx.restore();
@@ -635,7 +1034,6 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
     };
   }, []);
 
-  // Transform pointer coordinates into the rotated eye coordinate space
   const updatePointerCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return { nx: 0, ny: 0 };
@@ -650,7 +1048,6 @@ export const RobotEyesCanvas: React.FC<RobotEyesCanvasProps> = ({
       };
     }
     const dir = propsRef.current.flipDirection;
-    // Inverse rotation of (Math.PI / 2 * dir)
     const nx = dir === -1 ? -ry : ry;
     const ny = dir === -1 ? rx : -rx;
     return {
