@@ -109,6 +109,15 @@ async function startServer() {
     res.json({ ok: true, hasKey: Boolean(process.env.GEMINI_API_KEY) });
   });
 
+  app.all("/api/live-token", (_req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({
+        error: "مفتاح GEMINI_API_KEY غير مهيأ في Settings > Secrets.",
+      });
+    }
+    return res.json({ mode: "ws_proxy" });
+  });
+
   if (isProd) {
     const distDir = path.resolve(__dirname, "dist");
     app.use(express.static(distDir));

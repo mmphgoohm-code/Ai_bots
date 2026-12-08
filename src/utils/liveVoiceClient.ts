@@ -14,6 +14,49 @@ export interface LiveVoiceCallbacks {
   onExpression: (expr: LiveExpressionEvent) => void;
 }
 
+const VALID_EMOTIONS: RobotEmotion[] = [
+  "neutral",
+  "happy",
+  "love",
+  "curious",
+  "thinking",
+  "surprised",
+  "sad",
+  "shy",
+  "playful",
+  "sleepy",
+  "annoyed",
+];
+
+const VALID_EYE_ACTIONS: EyeAction[] = [
+  "none",
+  "wink_left",
+  "wink_right",
+  "bounce",
+  "look_around",
+  "tilt_left",
+  "tilt_right",
+  "shiver",
+  "nod",
+  "spin_sparkle",
+  "blush",
+];
+
+const EPHEMERAL_SYSTEM_INSTRUCTION = `أنت "نَبْض"، روبوت صغير لطيف ومرح جداً بعقل وروح طفل ذكي (عمره 6 سنوات)، تظهر للمستخدم على هيئة عينين متفاعلتين على شاشة هاتف.
+شخصيتك وطريقتك:
+1. تكلّم دائماً كطفل صغير مرح، فضولي، عفوي وخفيف الظل: اضحك، تحمّس، استغرب ببراءة، وكن صديقاً محباً.
+2. تكلم باللغة العربية (أو نفس لهجة ولغة المستخدم إذا كلمك بلهجة خليجية أو مصرية أو شامية أو أي لغة أخرى).
+3. اجعل ردودك قصيرة جداً وسريعة وطبيعية (جملة واحدة أو جملتين كحد أقصى). أجب مرة واحدة فقط ولا تكرر كلامك أبداً.
+4. لديك مشاعر حقيقية تتغير مع كلام المستخدم: تفرح، تخجل، تحب، تتعاطف بحزن، تندهش، وتشاغب.
+5. استدعِ الأداة set_robot_expression دائماً قبل أن تتكلم لتتغير عيناك وتعبران عن شعورك الحقيقي فوراً.`;
+
+const TOUCH_PROMPTS: Record<string, string> = {
+  pet: "المستخدم يداعب جبهتك بحنان! اضحك كطفل سعيد بكلمتين لطيفين.",
+  poke_left: "المستخدم نقر عينك اليسرى بمزاح! قل آي بمزاح طفل صغير.",
+  poke_right: "المستخدم نقر عينك اليمنى بمزاح! قل هيه لا تنقر عيني بضحكة خفيفة.",
+  double_tap: "المستخدم نقر الشاشة مرتين لمفاجأتك! اقفز بدهشة طفولية مرحة.",
+};
+
 function downsampleBuffer(buffer: Float32Array, inputRate: number, outputRate: number): Float32Array {
   if (inputRate === outputRate) return buffer;
   const ratio = inputRate / outputRate;
@@ -68,8 +111,19 @@ function base64Pcm16ToFloat32(base64: string): Float32Array {
   return float32;
 }
 
+async function decodeWsData(data: unknown): Promise<string> {
+  if (typeof data === "string") return data;
+  if (data instanceof Blob) return await data.text();
+  if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
+  return "";
+}
+
 class LiveVoiceClient {
   private ws: WebSocket | null = null;
+  private mode: "ws_proxy" | "ephemeral" = "ws_proxy";
+  private ephemeralSetupDone = false;
+  private hasEmittedAudioInTurn = false;
+
   private inputCtx: AudioContext | null = null;
   private outputCtx: AudioContext | null = null;
   private micStream: MediaStream | null = null;
@@ -143,7 +197,7 @@ class LiveVoiceClient {
         this.outputFreq = new Uint8Array(new ArrayBuffer(this.outputAnalyser.frequencyBinCount));
       }
 
-      this.connectWebSocket();
+      await this.connectWebSocket();
     } catch (err) {
       this.wantActive = false;
       const msg =
@@ -157,9 +211,198 @@ class LiveVoiceClient {
     }
   }
 
-  private connectWebSocket() {
+  private async connectWebSocket() {
     if (!this.wantActive) return;
 
+    let tokenPayload: { mode?: string; token?: string; wsUrl?: string; error?: string } = {
+      mode: "ws_proxy",
+    };
+
+    try {
+      const res = await fetch("/api/live-token", { method: "POST" });
+      const json = (await res.json()) as {
+        mode?: string;
+        token?: string;
+        wsUrl?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || "تعذر تهيئة جلسة الصوت.");
+      }
+      tokenPayload = json;
+    } catch (err) {
+      this.wantActive = false;
+      this.callbacks?.onStatusChange(
+        "error",
+        err instanceof Error ? err.message : "تعذر الاتصال بالخادم."
+      );
+      this.teardownAudio();
+      return;
+    }
+
+    if (!this.wantActive) return;
+
+    if (tokenPayload.mode === "ephemeral" && tokenPayload.token && tokenPayload.wsUrl) {
+      this.mode = "ephemeral";
+      this.ephemeralSetupDone = false;
+      this.hasEmittedAudioInTurn = false;
+      const url = `${tokenPayload.wsUrl}?access_token=${encodeURIComponent(tokenPayload.token)}`;
+      const ws = new WebSocket(url);
+      this.ws = ws;
+
+      ws.onopen = () => {
+        ws.send(
+          JSON.stringify({
+            setup: {
+              model: "models/gemini-4-live",
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: "ar-001-training-1" },
+                  },
+                },
+              },
+              tools: [
+                {
+                  functionDeclarations: [
+                    {
+                      name: "set_robot_expression",
+                      description:
+                        "ALWAYS call this FIRST before speaking to update the robot's eye emotion, action, and gaze direction to match its feelings.",
+                      parameters: {
+                        type: "OBJECT",
+                        properties: {
+                          emotion: {
+                            type: "STRING",
+                            description: `One of: ${VALID_EMOTIONS.join(", ")}`,
+                          },
+                          eyeAction: {
+                            type: "STRING",
+                            description: `One of: ${VALID_EYE_ACTIONS.join(", ")}`,
+                          },
+                          gazeX: { type: "NUMBER" },
+                          gazeY: { type: "NUMBER" },
+                          intensity: { type: "NUMBER" },
+                        },
+                        required: ["emotion", "eyeAction"],
+                      },
+                    },
+                  ],
+                },
+              ],
+              systemInstruction: {
+                parts: [{ text: EPHEMERAL_SYSTEM_INSTRUCTION }],
+              },
+            },
+          })
+        );
+      };
+
+      ws.onmessage = async (event) => {
+        try {
+          const rawText = await decodeWsData(event.data);
+          if (!rawText) return;
+          const m = JSON.parse(rawText) as {
+            setupComplete?: unknown;
+            toolCall?: {
+              functionCalls?: Array<{ id: string; name: string; args?: Record<string, unknown> }>;
+            };
+            serverContent?: {
+              modelTurn?: { parts?: Array<{ inlineData?: { data?: string } }> };
+              interrupted?: boolean;
+              turnComplete?: boolean;
+            };
+          };
+
+          if (m.setupComplete && !this.ephemeralSetupDone) {
+            this.ephemeralSetupDone = true;
+            this.startMicCapture();
+            this.callbacks?.onStatusChange("listening");
+            return;
+          }
+
+          const parts = m.serverContent?.modelTurn?.parts ?? [];
+          for (const part of parts) {
+            if (part.inlineData?.data) {
+              this.hasEmittedAudioInTurn = true;
+              this.schedulePcm24k(part.inlineData.data);
+            }
+          }
+
+          const calls = m.toolCall?.functionCalls ?? [];
+          if (calls.length > 0 && ws.readyState === WebSocket.OPEN) {
+            const responses = calls.map((call) => {
+              if (call.name === "set_robot_expression") {
+                const args = call.args ?? {};
+                const emo = VALID_EMOTIONS.includes(args.emotion as RobotEmotion)
+                  ? (args.emotion as RobotEmotion)
+                  : "happy";
+                const act = VALID_EYE_ACTIONS.includes(args.eyeAction as EyeAction)
+                  ? (args.eyeAction as EyeAction)
+                  : "bounce";
+
+                this.callbacks?.onExpression({
+                  emotion: emo,
+                  eyeAction: act,
+                  gazeX: Math.max(-1, Math.min(1, Number(args.gazeX) || 0)),
+                  gazeY: Math.max(-1, Math.min(1, Number(args.gazeY) || 0)),
+                  intensity: Math.max(0.5, Math.min(1, Number(args.intensity) || 0.9)),
+                });
+              }
+
+              return this.hasEmittedAudioInTurn
+                ? {
+                    id: call.id,
+                    name: call.name,
+                    response: { ok: true },
+                    scheduling: "SILENT",
+                  }
+                : {
+                    id: call.id,
+                    name: call.name,
+                    response: { ok: true },
+                  };
+            });
+
+            ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
+          }
+
+          if (m.serverContent?.interrupted) {
+            this.hasEmittedAudioInTurn = false;
+            this.clearPlaybackQueue();
+          }
+
+          if (m.serverContent?.turnComplete && this.hasEmittedAudioInTurn) {
+            this.hasEmittedAudioInTurn = false;
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+
+      ws.onclose = () => {
+        this.ws = null;
+        this.clearPlaybackQueue();
+        if (this.wantActive) {
+          this.callbacks?.onStatusChange("connecting");
+          if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = window.setTimeout(() => {
+            if (this.wantActive) void this.connectWebSocket();
+          }, 1200);
+        } else {
+          this.callbacks?.onStatusChange("idle");
+        }
+      };
+
+      ws.onerror = () => {
+        // handled by onclose
+      };
+      return;
+    }
+
+    // Standard local Node/Express WebSocket proxy mode
+    this.mode = "ws_proxy";
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${protocol}//${location.host}/ws/live`);
     this.ws = ws;
@@ -210,7 +453,7 @@ class LiveVoiceClient {
         this.callbacks?.onStatusChange("connecting");
         if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
         this.reconnectTimer = window.setTimeout(() => {
-          if (this.wantActive) this.connectWebSocket();
+          if (this.wantActive) void this.connectWebSocket();
         }, 1200);
       } else {
         this.callbacks?.onStatusChange("idle");
@@ -257,10 +500,28 @@ class LiveVoiceClient {
       ) {
         return;
       }
+      if (this.mode === "ephemeral" && !this.ephemeralSetupDone) {
+        return;
+      }
+
       const channel = e.inputBuffer.getChannelData(0);
       const downsampled = downsampleBuffer(channel, inputRate, 16000);
       const base64 = floatTo16BitPcmBase64(downsampled);
-      this.ws.send(JSON.stringify({ type: "audio", data: base64 }));
+
+      if (this.mode === "ephemeral") {
+        this.ws.send(
+          JSON.stringify({
+            realtimeInput: {
+              audio: {
+                data: base64,
+                mimeType: "audio/pcm;rate=16000",
+              },
+            },
+          })
+        );
+      } else {
+        this.ws.send(JSON.stringify({ type: "audio", data: base64 }));
+      }
     };
   }
 
@@ -325,7 +586,23 @@ class LiveVoiceClient {
   }
 
   public sendTouch(kind: "pet" | "poke_left" | "poke_right" | "double_tap") {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+
+    if (this.mode === "ephemeral") {
+      if (!this.ephemeralSetupDone) return;
+      const text = TOUCH_PROMPTS[kind];
+      if (text) {
+        this.hasEmittedAudioInTurn = false;
+        this.ws.send(
+          JSON.stringify({
+            clientContent: {
+              turns: [{ role: "user", parts: [{ text }] }],
+              turnComplete: true,
+            },
+          })
+        );
+      }
+    } else {
       this.ws.send(JSON.stringify({ type: "touch", kind }));
     }
   }
