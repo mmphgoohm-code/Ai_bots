@@ -1,0 +1,6 @@
+{
+  "name": "نَبْض — روبوت العيون المتفاعل",
+  "description": "رفيق روبوتي بعيون ذكية متفاعلة بحجم الهاتف، يفهم كلامك ويدردش معك ويتحرك بمشاعر حية.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
